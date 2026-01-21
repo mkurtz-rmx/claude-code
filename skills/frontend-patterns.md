@@ -1,631 +1,823 @@
 ---
 name: frontend-patterns
-description: Frontend development patterns for React, Next.js, state management, performance optimization, and UI best practices.
+description: Frontend development patterns for Odoo 15 using OWL framework, QWeb templates, services, hooks, and registries.
 ---
 
-# Frontend Development Patterns
-
-Modern frontend patterns for React, Next.js, and performant user interfaces.
-
-## Component Patterns
-
-### Composition Over Inheritance
-
-```typescript
-// ✅ GOOD: Component composition
-interface CardProps {
-  children: React.ReactNode
-  variant?: 'default' | 'outlined'
-}
-
-export function Card({ children, variant = 'default' }: CardProps) {
-  return <div className={`card card-${variant}`}>{children}</div>
-}
-
-export function CardHeader({ children }: { children: React.ReactNode }) {
-  return <div className="card-header">{children}</div>
-}
-
-export function CardBody({ children }: { children: React.ReactNode }) {
-  return <div className="card-body">{children}</div>
-}
-
-// Usage
-<Card>
-  <CardHeader>Title</CardHeader>
-  <CardBody>Content</CardBody>
-</Card>
-```
-
-### Compound Components
-
-```typescript
-interface TabsContextValue {
-  activeTab: string
-  setActiveTab: (tab: string) => void
-}
-
-const TabsContext = createContext<TabsContextValue | undefined>(undefined)
-
-export function Tabs({ children, defaultTab }: {
-  children: React.ReactNode
-  defaultTab: string
-}) {
-  const [activeTab, setActiveTab] = useState(defaultTab)
-
-  return (
-    <TabsContext.Provider value={{ activeTab, setActiveTab }}>
-      {children}
-    </TabsContext.Provider>
-  )
-}
-
-export function TabList({ children }: { children: React.ReactNode }) {
-  return <div className="tab-list">{children}</div>
-}
-
-export function Tab({ id, children }: { id: string, children: React.ReactNode }) {
-  const context = useContext(TabsContext)
-  if (!context) throw new Error('Tab must be used within Tabs')
-
-  return (
-    <button
-      className={context.activeTab === id ? 'active' : ''}
-      onClick={() => context.setActiveTab(id)}
-    >
-      {children}
-    </button>
-  )
-}
-
-// Usage
-<Tabs defaultTab="overview">
-  <TabList>
-    <Tab id="overview">Overview</Tab>
-    <Tab id="details">Details</Tab>
-  </TabList>
-</Tabs>
-```
-
-### Render Props Pattern
-
-```typescript
-interface DataLoaderProps<T> {
-  url: string
-  children: (data: T | null, loading: boolean, error: Error | null) => React.ReactNode
-}
-
-export function DataLoader<T>({ url, children }: DataLoaderProps<T>) {
-  const [data, setData] = useState<T | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<Error | null>(null)
-
-  useEffect(() => {
-    fetch(url)
-      .then(res => res.json())
-      .then(setData)
-      .catch(setError)
-      .finally(() => setLoading(false))
-  }, [url])
-
-  return <>{children(data, loading, error)}</>
-}
-
-// Usage
-<DataLoader<Market[]> url="/api/markets">
-  {(markets, loading, error) => {
-    if (loading) return <Spinner />
-    if (error) return <Error error={error} />
-    return <MarketList markets={markets!} />
-  }}
-</DataLoader>
-```
-
-## Custom Hooks Patterns
-
-### State Management Hook
-
-```typescript
-export function useToggle(initialValue = false): [boolean, () => void] {
-  const [value, setValue] = useState(initialValue)
-
-  const toggle = useCallback(() => {
-    setValue(v => !v)
-  }, [])
-
-  return [value, toggle]
-}
-
-// Usage
-const [isOpen, toggleOpen] = useToggle()
-```
-
-### Async Data Fetching Hook
-
-```typescript
-interface UseQueryOptions<T> {
-  onSuccess?: (data: T) => void
-  onError?: (error: Error) => void
-  enabled?: boolean
-}
-
-export function useQuery<T>(
-  key: string,
-  fetcher: () => Promise<T>,
-  options?: UseQueryOptions<T>
-) {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState<Error | null>(null)
-  const [loading, setLoading] = useState(false)
-
-  const refetch = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-
-    try {
-      const result = await fetcher()
-      setData(result)
-      options?.onSuccess?.(result)
-    } catch (err) {
-      const error = err as Error
-      setError(error)
-      options?.onError?.(error)
-    } finally {
-      setLoading(false)
-    }
-  }, [fetcher, options])
-
-  useEffect(() => {
-    if (options?.enabled !== false) {
-      refetch()
-    }
-  }, [key, refetch, options?.enabled])
-
-  return { data, error, loading, refetch }
-}
-
-// Usage
-const { data: markets, loading, error, refetch } = useQuery(
-  'markets',
-  () => fetch('/api/markets').then(r => r.json()),
-  {
-    onSuccess: data => console.log('Fetched', data.length, 'markets'),
-    onError: err => console.error('Failed:', err)
-  }
-)
-```
-
-### Debounce Hook
-
-```typescript
-export function useDebounce<T>(value: T, delay: number): T {
-  const [debouncedValue, setDebouncedValue] = useState<T>(value)
-
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setDebouncedValue(value)
-    }, delay)
-
-    return () => clearTimeout(handler)
-  }, [value, delay])
-
-  return debouncedValue
-}
-
-// Usage
-const [searchQuery, setSearchQuery] = useState('')
-const debouncedQuery = useDebounce(searchQuery, 500)
-
-useEffect(() => {
-  if (debouncedQuery) {
-    performSearch(debouncedQuery)
-  }
-}, [debouncedQuery])
-```
-
-## State Management Patterns
-
-### Context + Reducer Pattern
-
-```typescript
-interface State {
-  markets: Market[]
-  selectedMarket: Market | null
-  loading: boolean
-}
-
-type Action =
-  | { type: 'SET_MARKETS'; payload: Market[] }
-  | { type: 'SELECT_MARKET'; payload: Market }
-  | { type: 'SET_LOADING'; payload: boolean }
-
-function reducer(state: State, action: Action): State {
-  switch (action.type) {
-    case 'SET_MARKETS':
-      return { ...state, markets: action.payload }
-    case 'SELECT_MARKET':
-      return { ...state, selectedMarket: action.payload }
-    case 'SET_LOADING':
-      return { ...state, loading: action.payload }
-    default:
-      return state
-  }
-}
-
-const MarketContext = createContext<{
-  state: State
-  dispatch: Dispatch<Action>
-} | undefined>(undefined)
-
-export function MarketProvider({ children }: { children: React.ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, {
-    markets: [],
-    selectedMarket: null,
-    loading: false
-  })
-
-  return (
-    <MarketContext.Provider value={{ state, dispatch }}>
-      {children}
-    </MarketContext.Provider>
-  )
-}
-
-export function useMarkets() {
-  const context = useContext(MarketContext)
-  if (!context) throw new Error('useMarkets must be used within MarketProvider')
-  return context
-}
-```
-
-## Performance Optimization
-
-### Memoization
-
-```typescript
-// ✅ useMemo for expensive computations
-const sortedMarkets = useMemo(() => {
-  return markets.sort((a, b) => b.volume - a.volume)
-}, [markets])
-
-// ✅ useCallback for functions passed to children
-const handleSearch = useCallback((query: string) => {
-  setSearchQuery(query)
-}, [])
-
-// ✅ React.memo for pure components
-export const MarketCard = React.memo<MarketCardProps>(({ market }) => {
-  return (
-    <div className="market-card">
-      <h3>{market.name}</h3>
-      <p>{market.description}</p>
-    </div>
-  )
-})
-```
-
-### Code Splitting & Lazy Loading
-
-```typescript
-import { lazy, Suspense } from 'react'
-
-// ✅ Lazy load heavy components
-const HeavyChart = lazy(() => import('./HeavyChart'))
-const ThreeJsBackground = lazy(() => import('./ThreeJsBackground'))
-
-export function Dashboard() {
-  return (
-    <div>
-      <Suspense fallback={<ChartSkeleton />}>
-        <HeavyChart data={data} />
-      </Suspense>
-
-      <Suspense fallback={null}>
-        <ThreeJsBackground />
-      </Suspense>
-    </div>
-  )
-}
-```
-
-### Virtualization for Long Lists
-
-```typescript
-import { useVirtualizer } from '@tanstack/react-virtual'
-
-export function VirtualMarketList({ markets }: { markets: Market[] }) {
-  const parentRef = useRef<HTMLDivElement>(null)
-
-  const virtualizer = useVirtualizer({
-    count: markets.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => 100,  // Estimated row height
-    overscan: 5  // Extra items to render
-  })
-
-  return (
-    <div ref={parentRef} style={{ height: '600px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtualizer.getTotalSize()}px`,
-          position: 'relative'
-        }}
-      >
-        {virtualizer.getVirtualItems().map(virtualRow => (
-          <div
-            key={virtualRow.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${virtualRow.size}px`,
-              transform: `translateY(${virtualRow.start}px)`
-            }}
-          >
-            <MarketCard market={markets[virtualRow.index]} />
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-```
-
-## Form Handling Patterns
-
-### Controlled Form with Validation
-
-```typescript
-interface FormData {
-  name: string
-  description: string
-  endDate: string
-}
-
-interface FormErrors {
-  name?: string
-  description?: string
-  endDate?: string
-}
-
-export function CreateMarketForm() {
-  const [formData, setFormData] = useState<FormData>({
-    name: '',
-    description: '',
-    endDate: ''
-  })
-
-  const [errors, setErrors] = useState<FormErrors>({})
-
-  const validate = (): boolean => {
-    const newErrors: FormErrors = {}
-
-    if (!formData.name.trim()) {
-      newErrors.name = 'Name is required'
-    } else if (formData.name.length > 200) {
-      newErrors.name = 'Name must be under 200 characters'
+# Odoo 15 Frontend Development Patterns
+
+Modern frontend patterns for Odoo 15 using OWL (Odoo Web Library), QWeb templates, and the JavaScript framework.
+
+## OWL Component Patterns
+
+### Basic Component Structure
+
+```javascript
+/** @odoo-module **/
+
+import { Component, useState, onMounted } from "@odoo/owl";
+import { registry } from "@web/core/registry";
+import { useService } from "@web/core/utils/hooks";
+
+export class MyComponent extends Component {
+    setup() {
+        // State management
+        this.state = useState({
+            count: 0,
+            items: [],
+            loading: false,
+        });
+
+        // Service injection
+        this.rpc = useService("rpc");
+        this.notification = useService("notification");
+        this.orm = useService("orm");
+
+        // Lifecycle hooks
+        onMounted(() => {
+            this.loadData();
+        });
     }
 
-    if (!formData.description.trim()) {
-      newErrors.description = 'Description is required'
+    async loadData() {
+        this.state.loading = true;
+        try {
+            this.state.items = await this.orm.searchRead(
+                "res.partner",
+                [["is_company", "=", true]],
+                ["name", "email"]
+            );
+        } catch (error) {
+            this.notification.add("Failed to load data", { type: "danger" });
+        } finally {
+            this.state.loading = false;
+        }
     }
 
-    if (!formData.endDate) {
-      newErrors.endDate = 'End date is required'
+    increment() {
+        this.state.count++;
     }
-
-    setErrors(newErrors)
-    return Object.keys(newErrors).length === 0
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-
-    if (!validate()) return
-
-    try {
-      await createMarket(formData)
-      // Success handling
-    } catch (error) {
-      // Error handling
-    }
-  }
-
-  return (
-    <form onSubmit={handleSubmit}>
-      <input
-        value={formData.name}
-        onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
-        placeholder="Market name"
-      />
-      {errors.name && <span className="error">{errors.name}</span>}
-
-      {/* Other fields */}
-
-      <button type="submit">Create Market</button>
-    </form>
-  )
 }
+
+MyComponent.template = "my_module.MyComponent";
+MyComponent.props = {
+    title: { type: String, optional: true },
+    onSave: { type: Function, optional: true },
+};
 ```
 
-## Error Boundary Pattern
+### Component Template (QWeb)
 
-```typescript
-interface ErrorBoundaryState {
-  hasError: boolean
-  error: Error | null
-}
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="my_module.MyComponent">
+        <div class="o_my_component">
+            <h3 t-if="props.title" t-esc="props.title"/>
 
-export class ErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
-  state: ErrorBoundaryState = {
-    hasError: false,
-    error: null
-  }
+            <div t-if="state.loading" class="o_loading">
+                <i class="fa fa-spinner fa-spin"/> Loading...
+            </div>
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error }
-  }
+            <div t-else="">
+                <p>Count: <t t-esc="state.count"/></p>
+                <button class="btn btn-primary" t-on-click="increment">
+                    Increment
+                </button>
 
-  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error('Error boundary caught:', error, errorInfo)
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="error-fallback">
-          <h2>Something went wrong</h2>
-          <p>{this.state.error?.message}</p>
-          <button onClick={() => this.setState({ hasError: false })}>
-            Try again
-          </button>
+                <ul t-if="state.items.length">
+                    <t t-foreach="state.items" t-as="item" t-key="item.id">
+                        <li>
+                            <span t-esc="item.name"/>
+                            <span t-if="item.email" class="text-muted">
+                                (<t t-esc="item.email"/>)
+                            </span>
+                        </li>
+                    </t>
+                </ul>
+                <p t-else="" class="text-muted">No items found</p>
+            </div>
         </div>
-      )
-    }
-
-    return this.props.children
-  }
-}
-
-// Usage
-<ErrorBoundary>
-  <App />
-</ErrorBoundary>
+    </t>
+</templates>
 ```
 
-## Animation Patterns
+## OWL Hooks
 
-### Framer Motion Animations
+### useState - Reactive State
 
-```typescript
-import { motion, AnimatePresence } from 'framer-motion'
+```javascript
+import { useState } from "@odoo/owl";
 
-// ✅ List animations
-export function AnimatedMarketList({ markets }: { markets: Market[] }) {
-  return (
-    <AnimatePresence>
-      {markets.map(market => (
-        <motion.div
-          key={market.id}
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -20 }}
-          transition={{ duration: 0.3 }}
-        >
-          <MarketCard market={market} />
-        </motion.div>
-      ))}
-    </AnimatePresence>
-  )
+setup() {
+    // Simple state
+    this.state = useState({
+        value: "",
+        items: [],
+        isOpen: false,
+    });
+
+    // Nested state (reactive at all levels)
+    this.formData = useState({
+        partner: {
+            name: "",
+            email: "",
+            address: {
+                street: "",
+                city: "",
+            },
+        },
+    });
 }
 
-// ✅ Modal animations
-export function Modal({ isOpen, onClose, children }: ModalProps) {
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.div
-            className="modal-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-          />
-          <motion.div
-            className="modal-content"
-            initial={{ opacity: 0, scale: 0.9, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.9, y: 20 }}
-          >
-            {children}
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
-  )
+// State updates are reactive
+updateName(name) {
+    this.state.formData.partner.name = name;  // Triggers re-render
 }
 ```
 
-## Accessibility Patterns
+### useRef - DOM References
 
-### Keyboard Navigation
+```javascript
+import { useRef, onMounted } from "@odoo/owl";
 
-```typescript
-export function Dropdown({ options, onSelect }: DropdownProps) {
-  const [isOpen, setIsOpen] = useState(false)
-  const [activeIndex, setActiveIndex] = useState(0)
+setup() {
+    this.inputRef = useRef("input");
+    this.containerRef = useRef("container");
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault()
-        setActiveIndex(i => Math.min(i + 1, options.length - 1))
-        break
-      case 'ArrowUp':
-        e.preventDefault()
-        setActiveIndex(i => Math.max(i - 1, 0))
-        break
-      case 'Enter':
-        e.preventDefault()
-        onSelect(options[activeIndex])
-        setIsOpen(false)
-        break
-      case 'Escape':
-        setIsOpen(false)
-        break
-    }
-  }
+    onMounted(() => {
+        // Access DOM element after mount
+        if (this.inputRef.el) {
+            this.inputRef.el.focus();
+        }
+    });
+}
 
-  return (
-    <div
-      role="combobox"
-      aria-expanded={isOpen}
-      aria-haspopup="listbox"
-      onKeyDown={handleKeyDown}
-    >
-      {/* Dropdown implementation */}
+// In template: <input t-ref="input"/>
+```
+
+### useService - Service Injection
+
+```javascript
+import { useService } from "@web/core/utils/hooks";
+
+setup() {
+    // Core services
+    this.rpc = useService("rpc");
+    this.orm = useService("orm");
+    this.notification = useService("notification");
+    this.dialog = useService("dialog");
+    this.user = useService("user");
+    this.router = useService("router");
+    this.action = useService("action");
+    this.company = useService("company");
+}
+
+async fetchData() {
+    // Using ORM service
+    const partners = await this.orm.searchRead(
+        "res.partner",
+        [["customer_rank", ">", 0]],
+        ["name", "email", "phone"],
+        { limit: 10, order: "name" }
+    );
+
+    // Using RPC service for custom endpoints
+    const result = await this.rpc("/my_module/api/custom_action", {
+        params: { id: 1 },
+    });
+}
+```
+
+### useBus - Event Bus Communication
+
+```javascript
+import { useBus } from "@web/core/utils/hooks";
+
+setup() {
+    // Subscribe to bus events
+    useBus(this.env.bus, "PARTNER_UPDATED", (ev) => {
+        this.onPartnerUpdated(ev.detail);
+    });
+
+    useBus(this.env.bus, "RELOAD_DATA", () => {
+        this.loadData();
+    });
+}
+
+// Trigger event from another component
+this.env.bus.trigger("PARTNER_UPDATED", { partnerId: 42 });
+```
+
+### Lifecycle Hooks
+
+```javascript
+import {
+    onWillStart,
+    onMounted,
+    onWillUpdateProps,
+    onWillUnmount,
+    onError,
+} from "@odoo/owl";
+
+setup() {
+    // Before component starts (async allowed)
+    onWillStart(async () => {
+        this.initialData = await this.loadInitialData();
+    });
+
+    // After component is mounted to DOM
+    onMounted(() => {
+        this.setupEventListeners();
+        _logger.debug("Component mounted");
+    });
+
+    // When props are about to change
+    onWillUpdateProps((nextProps) => {
+        if (nextProps.partnerId !== this.props.partnerId) {
+            this.loadPartner(nextProps.partnerId);
+        }
+    });
+
+    // Before component is destroyed
+    onWillUnmount(() => {
+        this.cleanupEventListeners();
+    });
+
+    // Error handling
+    onError((error) => {
+        _logger.error("Component error:", error);
+        this.notification.add("An error occurred", { type: "danger" });
+    });
+}
+```
+
+## QWeb Template Directives
+
+### Conditionals
+
+```xml
+<!-- t-if, t-elif, t-else -->
+<div t-if="state.status === 'draft'" class="badge badge-secondary">Draft</div>
+<div t-elif="state.status === 'confirmed'" class="badge badge-success">Confirmed</div>
+<div t-else="" class="badge badge-danger">Unknown</div>
+
+<!-- Ternary in attributes -->
+<div t-att-class="state.isActive ? 'active' : 'inactive'"/>
+```
+
+### Loops
+
+```xml
+<!-- t-foreach with t-key (required for performance) -->
+<t t-foreach="state.items" t-as="item" t-key="item.id">
+    <div class="item">
+        <span t-esc="item.name"/>
+        <!-- Loop variables: item_index, item_first, item_last, item_odd, item_even -->
+        <span t-if="item_first" class="badge">First</span>
+        <span class="index" t-esc="item_index"/>
     </div>
-  )
-}
-```
+</t>
 
-### Focus Management
-
-```typescript
-export function Modal({ isOpen, onClose, children }: ModalProps) {
-  const modalRef = useRef<HTMLDivElement>(null)
-  const previousFocusRef = useRef<HTMLElement | null>(null)
-
-  useEffect(() => {
-    if (isOpen) {
-      // Save currently focused element
-      previousFocusRef.current = document.activeElement as HTMLElement
-
-      // Focus modal
-      modalRef.current?.focus()
-    } else {
-      // Restore focus when closing
-      previousFocusRef.current?.focus()
-    }
-  }, [isOpen])
-
-  return isOpen ? (
-    <div
-      ref={modalRef}
-      role="dialog"
-      aria-modal="true"
-      tabIndex={-1}
-      onKeyDown={e => e.key === 'Escape' && onClose()}
-    >
-      {children}
+<!-- Object iteration -->
+<t t-foreach="Object.entries(state.data)" t-as="entry" t-key="entry[0]">
+    <div>
+        <strong t-esc="entry[0]"/>: <span t-esc="entry[1]"/>
     </div>
-  ) : null
+</t>
+```
+
+### Output
+
+```xml
+<!-- Escaped output (safe) -->
+<span t-esc="state.userName"/>
+
+<!-- Raw HTML (use with caution, XSS risk) -->
+<div t-out="state.htmlContent"/>
+
+<!-- Attribute binding -->
+<div t-att-id="'item_' + item.id"
+     t-att-class="{'active': state.isActive, 'disabled': !state.isEnabled}"
+     t-att-data-id="item.id"/>
+
+<!-- Multiple attributes from object -->
+<div t-att="{'id': item.id, 'data-name': item.name}"/>
+```
+
+### Events
+
+```xml
+<!-- Click handler -->
+<button t-on-click="onButtonClick">Click me</button>
+
+<!-- With parameters -->
+<button t-on-click="() => this.selectItem(item.id)">Select</button>
+
+<!-- Event modifiers -->
+<form t-on-submit.prevent="onSubmit">
+    <input t-on-keydown.enter="onEnter"/>
+    <button t-on-click.stop="onClick">Stop propagation</button>
+</form>
+
+<!-- Input binding -->
+<input type="text"
+       t-att-value="state.searchQuery"
+       t-on-input="(ev) => this.state.searchQuery = ev.target.value"/>
+```
+
+### Component Slots
+
+```xml
+<!-- Parent component -->
+<MyCard>
+    <t t-set-slot="header">
+        <h3>Card Title</h3>
+    </t>
+    <t t-set-slot="body">
+        <p>Card content goes here</p>
+    </t>
+    <t t-set-slot="footer">
+        <button class="btn btn-primary">Save</button>
+    </t>
+</MyCard>
+
+<!-- MyCard template -->
+<t t-name="my_module.MyCard">
+    <div class="card">
+        <div class="card-header">
+            <t t-slot="header"/>
+        </div>
+        <div class="card-body">
+            <t t-slot="body"/>
+        </div>
+        <div class="card-footer">
+            <t t-slot="footer"/>
+        </div>
+    </div>
+</t>
+```
+
+### Sub-templates
+
+```xml
+<!-- Define reusable template -->
+<t t-name="my_module.PartnerBadge">
+    <span t-att-class="'badge badge-' + (partner.is_company ? 'primary' : 'secondary')">
+        <i t-att-class="partner.is_company ? 'fa fa-building' : 'fa fa-user'"/>
+        <t t-esc="partner.name"/>
+    </span>
+</t>
+
+<!-- Call sub-template -->
+<t t-call="my_module.PartnerBadge">
+    <t t-set="partner" t-value="state.selectedPartner"/>
+</t>
+```
+
+## Services
+
+### ORM Service
+
+```javascript
+setup() {
+    this.orm = useService("orm");
+}
+
+async crudOperations() {
+    // Search and read
+    const partners = await this.orm.searchRead(
+        "res.partner",
+        [["customer_rank", ">", 0]],
+        ["name", "email"],
+        { limit: 10, offset: 0, order: "name ASC" }
+    );
+
+    // Search (returns IDs only)
+    const partnerIds = await this.orm.search(
+        "res.partner",
+        [["is_company", "=", true]]
+    );
+
+    // Read specific records
+    const records = await this.orm.read(
+        "res.partner",
+        [1, 2, 3],
+        ["name", "email"]
+    );
+
+    // Create
+    const newId = await this.orm.create("res.partner", {
+        name: "New Partner",
+        email: "new@example.com",
+    });
+
+    // Write (update)
+    await this.orm.write("res.partner", [newId], {
+        phone: "+1234567890",
+    });
+
+    // Unlink (delete)
+    await this.orm.unlink("res.partner", [newId]);
+
+    // Call method
+    const result = await this.orm.call(
+        "res.partner",
+        "action_archive",
+        [[partnerId]]
+    );
+
+    // Search count
+    const count = await this.orm.searchCount(
+        "res.partner",
+        [["customer_rank", ">", 0]]
+    );
 }
 ```
 
-**Remember**: Modern frontend patterns enable maintainable, performant user interfaces. Choose patterns that fit your project complexity.
+### Notification Service
+
+```javascript
+setup() {
+    this.notification = useService("notification");
+}
+
+showNotifications() {
+    // Success notification
+    this.notification.add("Record saved successfully", {
+        type: "success",
+        sticky: false,
+    });
+
+    // Warning notification
+    this.notification.add("Please review the data", {
+        type: "warning",
+        sticky: true,
+    });
+
+    // Error notification
+    this.notification.add("Failed to save record", {
+        type: "danger",
+        sticky: true,
+    });
+
+    // Info with custom title
+    this.notification.add("New message received", {
+        title: "Notification",
+        type: "info",
+    });
+}
+```
+
+### Dialog Service
+
+```javascript
+setup() {
+    this.dialog = useService("dialog");
+}
+
+async showDialogs() {
+    // Confirmation dialog
+    this.dialog.add(ConfirmationDialog, {
+        title: "Confirm Delete",
+        body: "Are you sure you want to delete this record?",
+        confirm: async () => {
+            await this.deleteRecord();
+        },
+        cancel: () => {
+            // Cancelled
+        },
+    });
+}
+```
+
+### Action Service
+
+```javascript
+setup() {
+    this.action = useService("action");
+}
+
+async doActions() {
+    // Open form view
+    await this.action.doAction({
+        type: "ir.actions.act_window",
+        res_model: "res.partner",
+        res_id: partnerId,
+        views: [[false, "form"]],
+        target: "current",
+    });
+
+    // Open list view with domain
+    await this.action.doAction({
+        type: "ir.actions.act_window",
+        name: "Customers",
+        res_model: "res.partner",
+        domain: [["customer_rank", ">", 0]],
+        views: [[false, "list"], [false, "form"]],
+        target: "current",
+    });
+
+    // Execute server action
+    await this.action.doAction("my_module.action_process_records");
+
+    // Open URL
+    await this.action.doAction({
+        type: "ir.actions.act_url",
+        url: "/report/pdf/my_module.report_template/" + recordId,
+        target: "new",
+    });
+}
+```
+
+## Registries
+
+### Action Registry
+
+```javascript
+/** @odoo-module **/
+
+import { registry } from "@web/core/registry";
+import { MyCustomAction } from "./my_custom_action";
+
+// Register client action
+registry.category("actions").add("my_module.my_action", MyCustomAction);
+```
+
+### Field Registry
+
+```javascript
+/** @odoo-module **/
+
+import { registry } from "@web/core/registry";
+import { CharField } from "@web/views/fields/char/char_field";
+
+export class MyCustomField extends CharField {
+    setup() {
+        super.setup();
+        // Custom setup
+    }
+
+    get formattedValue() {
+        return this.props.value ? this.props.value.toUpperCase() : "";
+    }
+}
+
+MyCustomField.template = "my_module.MyCustomField";
+
+registry.category("fields").add("my_custom_char", MyCustomField);
+```
+
+### Service Registry
+
+```javascript
+/** @odoo-module **/
+
+import { registry } from "@web/core/registry";
+
+export const myCustomService = {
+    dependencies: ["rpc", "notification"],
+
+    start(env, { rpc, notification }) {
+        return {
+            async doSomething(params) {
+                try {
+                    const result = await rpc("/my_module/api/action", params);
+                    notification.add("Success!", { type: "success" });
+                    return result;
+                } catch (error) {
+                    notification.add("Failed", { type: "danger" });
+                    throw error;
+                }
+            },
+        };
+    },
+};
+
+registry.category("services").add("myCustomService", myCustomService);
+```
+
+## Patching Existing Code
+
+### Patching Components
+
+```javascript
+/** @odoo-module **/
+
+import { patch } from "@web/core/utils/patch";
+import { FormController } from "@web/views/form/form_controller";
+
+patch(FormController.prototype, "my_module.FormController", {
+    setup() {
+        this._super(...arguments);
+        // Additional setup
+        this.myService = useService("myCustomService");
+    },
+
+    async saveRecord() {
+        // Custom logic before save
+        console.log("Before save");
+
+        const result = await this._super(...arguments);
+
+        // Custom logic after save
+        console.log("After save");
+
+        return result;
+    },
+});
+```
+
+### Patching Objects
+
+```javascript
+/** @odoo-module **/
+
+import { patch } from "@web/core/utils/patch";
+import { ListRenderer } from "@web/views/list/list_renderer";
+
+patch(ListRenderer.prototype, "my_module.ListRenderer", {
+    // Override existing method
+    onCellClicked(record, column, ev) {
+        if (column.name === "special_field") {
+            // Custom handling
+            this.handleSpecialField(record);
+            return;
+        }
+        return this._super(...arguments);
+    },
+
+    // Add new method
+    handleSpecialField(record) {
+        // Custom logic
+    },
+});
+```
+
+## Form View Customization
+
+### Custom Form Widget
+
+```javascript
+/** @odoo-module **/
+
+import { Component, useState } from "@odoo/owl";
+import { registry } from "@web/core/registry";
+import { useService } from "@web/core/utils/hooks";
+import { standardFieldProps } from "@web/views/fields/standard_field_props";
+
+export class ColorPickerField extends Component {
+    setup() {
+        this.state = useState({
+            isOpen: false,
+        });
+    }
+
+    get colors() {
+        return ["#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#FF00FF"];
+    }
+
+    selectColor(color) {
+        this.props.update(color);
+        this.state.isOpen = false;
+    }
+}
+
+ColorPickerField.template = "my_module.ColorPickerField";
+ColorPickerField.props = {
+    ...standardFieldProps,
+};
+ColorPickerField.supportedTypes = ["char"];
+
+registry.category("fields").add("color_picker", ColorPickerField);
+```
+
+```xml
+<t t-name="my_module.ColorPickerField">
+    <div class="o_color_picker_field">
+        <div class="o_color_preview"
+             t-att-style="'background-color: ' + (props.value || '#FFFFFF')"
+             t-on-click="() => this.state.isOpen = !this.state.isOpen"/>
+
+        <div t-if="state.isOpen" class="o_color_palette">
+            <t t-foreach="colors" t-as="color" t-key="color">
+                <div class="o_color_option"
+                     t-att-style="'background-color: ' + color"
+                     t-on-click="() => this.selectColor(color)"/>
+            </t>
+        </div>
+    </div>
+</t>
+```
+
+## Best Practices
+
+### Component Design
+
+```javascript
+// ✅ GOOD: Small, focused components
+export class PartnerCard extends Component {
+    static template = "my_module.PartnerCard";
+    static props = {
+        partner: Object,
+        onSelect: { type: Function, optional: true },
+    };
+}
+
+// ✅ GOOD: Separate business logic
+export class PartnerListController extends Component {
+    setup() {
+        this.state = useState({ partners: [], loading: true });
+        this.orm = useService("orm");
+        onWillStart(() => this.loadPartners());
+    }
+
+    async loadPartners() {
+        this.state.partners = await this.orm.searchRead(
+            "res.partner",
+            [],
+            ["name", "email"]
+        );
+        this.state.loading = false;
+    }
+}
+```
+
+### Error Handling
+
+```javascript
+// ✅ GOOD: Proper error handling with user feedback
+async saveRecord() {
+    try {
+        await this.orm.write("res.partner", [this.props.resId], this.state.data);
+        this.notification.add("Saved successfully", { type: "success" });
+    } catch (error) {
+        _logger.error("Save failed:", error);
+        this.notification.add(
+            error.message || "Failed to save",
+            { type: "danger", sticky: true }
+        );
+    }
+}
+```
+
+### Performance
+
+```javascript
+// ✅ GOOD: Debounce search input
+import { debounce } from "@web/core/utils/timing";
+
+setup() {
+    this.debouncedSearch = debounce(this.performSearch.bind(this), 300);
+}
+
+onSearchInput(ev) {
+    this.state.searchQuery = ev.target.value;
+    this.debouncedSearch();
+}
+
+// ✅ GOOD: Use t-key in loops for efficient updates
+// <t t-foreach="items" t-as="item" t-key="item.id">
+```
+
+### Module Structure
+
+```
+my_module/
+├── static/
+│   └── src/
+│       ├── js/
+│       │   ├── components/
+│       │   │   ├── my_component.js
+│       │   │   └── my_component.xml
+│       │   ├── fields/
+│       │   │   └── color_picker_field.js
+│       │   ├── services/
+│       │   │   └── my_service.js
+│       │   └── views/
+│       │       └── my_list_view.js
+│       └── scss/
+│           └── my_styles.scss
+└── __manifest__.py
+```
+
+### Asset Declaration
+
+```python
+# __manifest__.py
+{
+    'name': 'My Module',
+    'version': '15.0.1.0.0',
+    'assets': {
+        'web.assets_backend': [
+            'my_module/static/src/js/**/*.js',
+            'my_module/static/src/js/**/*.xml',
+            'my_module/static/src/scss/**/*.scss',
+        ],
+        'web.assets_qweb': [
+            'my_module/static/src/js/**/*.xml',
+        ],
+    },
+}
+```
+
+**Remember**: Odoo 15 uses OWL 1.x framework. Follow Odoo's component patterns and use services for cross-cutting concerns.
